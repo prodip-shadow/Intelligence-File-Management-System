@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { APP_CONFIG, AUTH_CONFIG } from "@/lib/config";
 import {
   buildOtpAuthUrl,
@@ -23,6 +24,7 @@ import {
   recordFailedAttempt,
 } from "@/lib/rate-limit";
 import { toSafeUser } from "@/lib/auth-guard";
+import { ALL_PERMISSIONS } from "@/lib/permissions";
 import {
   sendPasswordResetEmail,
   sendVerificationEmail,
@@ -79,6 +81,30 @@ async function issueAndSendVerificationEmail(user) {
   });
 }
 
+function slugifyAgencyName(agencyName) {
+  const normalized = agencyName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 100);
+  return normalized || "agency";
+}
+
+async function generateUniqueAgencySlug(agencyName) {
+  const baseSlug = slugifyAgencyName(agencyName);
+  const existing = await repository.findOrganizationBySlug(baseSlug);
+  if (!existing) return baseSlug;
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const suffix = randomInt(1000, 9999);
+    const candidate = `${baseSlug.slice(0, 110)}-${suffix}`;
+    const conflict = await repository.findOrganizationBySlug(candidate);
+    if (!conflict) return candidate;
+  }
+
+  return `${baseSlug.slice(0, 105)}-${Date.now().toString().slice(-6)}`;
+}
+
 export async function registerService(input, requestMeta = {}) {
   const data = registerSchema.parse(input);
   const existing = await repository.findUserByEmail(data.email);
@@ -87,20 +113,40 @@ export async function registerService(input, requestMeta = {}) {
     throw new ValidationError("An account with this email already exists.");
   }
 
+  const slug = await generateUniqueAgencySlug(data.agencyName);
   const requiresVerification = Boolean(AUTH_CONFIG.requireEmailVerification);
-  const user = await repository.createUserWithSettings({
-    name: data.name,
-    email: data.email,
-    passwordHash: hashPassword(data.password),
-    status: "active",
-    emailVerifiedAt: requiresVerification ? null : new Date(),
+
+  const { organization, role, user } = await repository.createAgencyWorkspace({
+    organizationData: {
+      name: data.agencyName,
+      slug,
+      sector: data.sector,
+      currency: "BDT",
+      plan: "starter",
+    },
+    ownerRoleData: {
+      name: "Owner",
+      permissions: [...ALL_PERMISSIONS],
+      isOwner: true,
+    },
+    userData: {
+      name: data.name,
+      email: data.email,
+      passwordHash: hashPassword(data.password),
+      userType: "staff",
+      status: "active",
+      emailVerifiedAt: requiresVerification ? null : new Date(),
+    },
   });
 
   if (requiresVerification) {
     await issueAndSendVerificationEmail(user);
-    logger.info("User registered (verification required)", { userId: user.id });
+    logger.info("User registered (verification required)", {
+      userId: user.id,
+      organizationId: organization.id,
+    });
     return {
-      user: toSafeUser(user),
+      user: toSafeUser(user, organization, role),
       requiresEmailVerification: true,
       sessionToken: null,
       expiresAt: null,
@@ -108,10 +154,13 @@ export async function registerService(input, requestMeta = {}) {
   }
 
   const { sessionToken, expiresAt } = await issueSession(user.id, requestMeta);
-  logger.info("User registered", { userId: user.id });
+  logger.info("User registered", {
+    userId: user.id,
+    organizationId: organization.id,
+  });
 
   return {
-    user: toSafeUser(user),
+    user: toSafeUser(user, organization, role),
     requiresEmailVerification: false,
     sessionToken,
     expiresAt,

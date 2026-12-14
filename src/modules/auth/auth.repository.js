@@ -19,6 +19,60 @@ export async function findUserById(id) {
   return user || null;
 }
 
+export async function findOrganizationBySlug(slug) {
+  const [organization] = await db
+    .select()
+    .from(schema.organizations)
+    .where(eq(schema.organizations.slug, slug))
+    .limit(1);
+  return organization || null;
+}
+
+export async function createAgencyWorkspace({
+  organizationData,
+  ownerRoleData,
+  userData,
+}) {
+  const [organization] = await db
+    .insert(schema.organizations)
+    .values(organizationData)
+    .returning();
+
+  try {
+    const [role] = await db
+      .insert(schema.roles)
+      .values({
+        ...ownerRoleData,
+        organizationId: organization.id,
+      })
+      .returning();
+
+    const [user] = await db
+      .insert(schema.users)
+      .values({
+        ...userData,
+        organizationId: organization.id,
+        roleId: role.id,
+      })
+      .returning();
+
+    await db.insert(schema.userSettings).values({
+      userId: user.id,
+      theme: "system",
+      language: "en",
+      emailNotifications: true,
+    });
+
+    return { organization, role, user };
+  } catch (error) {
+    await db
+      .delete(schema.organizations)
+      .where(eq(schema.organizations.id, organization.id))
+      .catch(() => {});
+    throw error;
+  }
+}
+
 export async function createUserWithSettings(userData) {
   const [user] = await db.insert(schema.users).values(userData).returning();
 
@@ -104,6 +158,8 @@ export async function findActiveSessionWithUser(tokenHash, now = new Date()) {
       session: schema.sessions,
       user: schema.users,
       settings: schema.userSettings,
+      organization: schema.organizations,
+      role: schema.roles,
     })
     .from(schema.sessions)
     .innerJoin(schema.users, eq(schema.sessions.userId, schema.users.id))
@@ -111,6 +167,11 @@ export async function findActiveSessionWithUser(tokenHash, now = new Date()) {
       schema.userSettings,
       eq(schema.userSettings.userId, schema.users.id)
     )
+    .leftJoin(
+      schema.organizations,
+      eq(schema.users.organizationId, schema.organizations.id)
+    )
+    .leftJoin(schema.roles, eq(schema.users.roleId, schema.roles.id))
     .where(
       and(
         eq(schema.sessions.tokenHash, tokenHash),

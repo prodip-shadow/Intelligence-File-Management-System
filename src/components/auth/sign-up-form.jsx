@@ -21,6 +21,8 @@ function SignUpFormContent({ onReset }) {
   const [verificationNotice, setVerificationNotice] = useState(false);
 
   const [name, setName] = useState("");
+  const [agencyName, setAgencyName] = useState("");
+  const [sector, setSector] = useState("travel");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
@@ -32,6 +34,8 @@ function SignUpFormContent({ onReset }) {
     startTransition(async () => {
       const res = await registerAction({
         name,
+        agencyName,
+        sector,
         email,
         password,
         passwordConfirmation,
@@ -86,7 +90,7 @@ function SignUpFormContent({ onReset }) {
       ) : null}
 
       <div className="space-y-2">
-        <Label htmlFor="register-name">Name</Label>
+        <Label htmlFor="register-name">Full name</Label>
         <Input
           id="register-name"
           name="name"
@@ -98,6 +102,38 @@ function SignUpFormContent({ onReset }) {
           disabled={isPending}
           required
         />
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="register-agency-name">Agency name</Label>
+        <Input
+          id="register-agency-name"
+          name="agencyName"
+          type="text"
+          autoComplete="organization"
+          placeholder="e.g. Skyline Travels"
+          value={agencyName}
+          onChange={(e) => setAgencyName(e.target.value)}
+          disabled={isPending}
+          required
+        />
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="register-sector">Sector</Label>
+        <select
+          id="register-sector"
+          name="sector"
+          value={sector}
+          onChange={(e) => setSector(e.target.value)}
+          disabled={isPending}
+          required
+          className="flex h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-[color,box-shadow,border-color] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/20 dark:bg-input/30"
+        >
+          <option value="travel">Travel &amp; Visa Agency</option>
+          <option value="education">Education Consultancy</option>
+          <option value="legal">Law Firm</option>
+        </select>
       </div>
 
       <div className="space-y-2">

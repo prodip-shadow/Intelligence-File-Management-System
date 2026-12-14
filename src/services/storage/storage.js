@@ -5,6 +5,7 @@ import path from "node:path";
 import { v2 as cloudinary } from "cloudinary";
 import { STORAGE_CONFIG } from "@/lib/config";
 import { AppError, ValidationError } from "@/lib/errors";
+import { inspectFileMagicBytes } from "@/lib/intelligence.service";
 import { logger } from "@/lib/logger";
 
 const MIME_EXTENSION_MAP = {
@@ -14,6 +15,7 @@ const MIME_EXTENSION_MAP = {
 };
 
 const CLOUDINARY_UPLOAD_TIMEOUT_MS = 15000;
+const MAX_CASE_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function resolveStorageProvider() {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
@@ -169,6 +171,100 @@ async function uploadToLocal(buffer, safeFolder, uniqueId, ext) {
     url: `${STORAGE_CONFIG.publicPrefix}/${safeFolder}/${filename}`,
     publicId: `${safeFolder}/${filename}`,
     provider: "local",
+  };
+}
+
+function sanitizePositiveId(value, label) {
+  const num = Number(value);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw new ValidationError(`Invalid ${label}.`);
+  }
+  return num;
+}
+
+async function uploadCaseDocToCloudinary(buffer, folderSegment, uniqueId, detectedMime) {
+  const folderPath = `${STORAGE_CONFIG.cloudinaryFolderPrefix}/${folderSegment}`;
+  const resourceType = detectedMime === "application/pdf" ? "raw" : "image";
+
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: folderPath,
+        public_id: uniqueId,
+        resource_type: resourceType,
+        overwrite: false,
+        timeout: CLOUDINARY_UPLOAD_TIMEOUT_MS,
+      },
+      (error, result) => {
+        if (error || !result?.secure_url) {
+          logger.error("Cloudinary case document upload failed", {
+            folder: folderPath,
+            message: error?.message || "Unknown Cloudinary error",
+          });
+          reject(
+            new AppError("Failed to upload document. Please try again.", 502, "STORAGE_ERROR")
+          );
+          return;
+        }
+
+        resolve({
+          url: result.secure_url,
+          detectedMime,
+        });
+      }
+    );
+
+    stream.end(buffer);
+  });
+}
+
+export async function uploadCaseDocument(file, organizationId, caseId) {
+  const orgId = sanitizePositiveId(organizationId, "organization ID");
+  const cId = sanitizePositiveId(caseId, "case ID");
+
+  if (!file || typeof file.arrayBuffer !== "function") {
+    throw new ValidationError("Please provide a valid document file.");
+  }
+
+  if (file.size <= 0) {
+    throw new ValidationError("Uploaded document is empty.");
+  }
+
+  if (file.size > MAX_CASE_DOCUMENT_BYTES) {
+    throw new ValidationError("Document size must not exceed 10MB.");
+  }
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const inspection = inspectFileMagicBytes(buffer);
+
+  if (!inspection.valid) {
+    throw new ValidationError(
+      "Invalid or spoofed file signature. Only authentic PDF, JPEG, and PNG files are allowed."
+    );
+  }
+
+  const folderSegment = `org-${orgId}/case-${cId}`;
+  const uniqueId = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
+
+  if (ACTIVE_PROVIDER === "cloudinary") {
+    return uploadCaseDocToCloudinary(
+      buffer,
+      folderSegment,
+      uniqueId,
+      inspection.detectedMime
+    );
+  }
+
+  const uploaded = await uploadToLocal(
+    buffer,
+    folderSegment,
+    uniqueId,
+    inspection.extension
+  );
+
+  return {
+    url: uploaded.url,
+    detectedMime: inspection.detectedMime,
   };
 }
 

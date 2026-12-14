@@ -10,6 +10,14 @@ const passwordField = z
 export const registerSchema = z
   .object({
     name: z.string().trim().min(2, "Name must be at least 2 characters.").max(120),
+    agencyName: z
+      .string()
+      .trim()
+      .min(2, "Agency name must be at least 2 characters.")
+      .max(160),
+    sector: z.enum(["travel", "education", "legal"], {
+      message: "Please select a valid sector.",
+    }),
     email: emailField,
     password: passwordField,
     passwordConfirmation: z.string(),

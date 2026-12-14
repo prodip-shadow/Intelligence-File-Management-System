@@ -9,13 +9,22 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm/_relations";
+import { organizations, roles } from "./organizations.js";
 
 export const users = pgTable(
   "users",
   {
     id: serial("id").primaryKey(),
+    organizationId: integer("organization_id").references(() => organizations.id, {
+      onDelete: "set null",
+    }),
+    roleId: integer("role_id").references(() => roles.id, {
+      onDelete: "set null",
+    }),
+    userType: varchar("user_type", { length: 24 }).default("staff").notNull(),
     name: varchar("name", { length: 120 }).notNull(),
     email: varchar("email", { length: 255 }).notNull().unique(),
+    phone: varchar("phone", { length: 40 }),
     passwordHash: text("password_hash").notNull(),
     avatarUrl: text("avatar_url"),
     avatarPublicId: text("avatar_public_id"),
@@ -28,7 +37,11 @@ export const users = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("users_status_idx").on(table.status)]
+  (table) => [
+    index("users_status_idx").on(table.status),
+    index("users_organization_id_idx").on(table.organizationId),
+    index("users_role_id_idx").on(table.roleId),
+  ]
 );
 
 export const userSettings = pgTable("user_settings", {
@@ -101,6 +114,14 @@ export const rateLimits = pgTable("rate_limits", {
 });
 
 export const usersRelations = relations(users, ({ one, many }) => ({
+  organization: one(organizations, {
+    fields: [users.organizationId],
+    references: [organizations.id],
+  }),
+  role: one(roles, {
+    fields: [users.roleId],
+    references: [roles.id],
+  }),
   settings: one(userSettings, {
     fields: [users.id],
     references: [userSettings.userId],

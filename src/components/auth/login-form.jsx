@@ -52,7 +52,7 @@ function LoginFormContent({ onReset }) {
       flushSync(() => {
         onReset();
       });
-      router.push("/dashboard");
+      router.push(res.data?.user?.userType === "client" ? "/portal" : "/dashboard");
     });
   }
 

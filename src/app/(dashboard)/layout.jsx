@@ -4,6 +4,7 @@ import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { Spinner } from "@/components/ui/spinner";
 import { AUTH_CONFIG } from "@/lib/config";
 import { getCurrentSession } from "@/lib/auth-guard";
+import { getUserNotificationsService } from "@/modules/notifications/notifications.service";
 
 async function AuthenticatedDashboard({ children }) {
   const current = await getCurrentSession();
@@ -16,11 +17,18 @@ async function AuthenticatedDashboard({ children }) {
     redirect("/login");
   }
 
+  if (current.user.userType === "client") {
+    redirect("/portal");
+  }
+
+  const notifications = await getUserNotificationsService(current.user.id);
+
   return (
     <DashboardShell
       user={current.user}
       settings={current.settings}
       isPasswordConfirmed={current.isPasswordConfirmed}
+      initialNotifications={notifications}
     >
       {children}
     </DashboardShell>

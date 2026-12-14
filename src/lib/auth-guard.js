@@ -5,19 +5,53 @@ import { findActiveSessionWithUser } from "@/modules/auth/auth.repository";
 import { AUTH_CONFIG } from "./config";
 import { hashToken } from "./crypto";
 import { ForbiddenError, UnauthorizedError } from "./errors";
+import { hasPermission } from "./permissions";
 
-export function toSafeUser(user) {
+function toSafeOrganization(organization) {
+  if (!organization) return null;
+  return {
+    id: organization.id,
+    name: organization.name,
+    slug: organization.slug,
+    sector: organization.sector,
+    currency: organization.currency,
+    logoUrl: organization.logoUrl,
+    brandColor: organization.brandColor,
+    plan: organization.plan,
+    createdAt: organization.createdAt,
+    updatedAt: organization.updatedAt,
+  };
+}
+
+function toSafeRole(role) {
+  if (!role) return null;
+  return {
+    id: role.id,
+    organizationId: role.organizationId,
+    name: role.name,
+    permissions: Array.isArray(role.permissions) ? role.permissions : [],
+    isOwner: Boolean(role.isOwner),
+  };
+}
+
+export function toSafeUser(user, organization = null, role = null) {
   if (!user) return null;
   return {
     id: user.id,
+    organizationId: user.organizationId ?? null,
+    roleId: user.roleId ?? null,
+    userType: user.userType || "staff",
     name: user.name,
     email: user.email,
+    phone: user.phone ?? null,
     avatarUrl: user.avatarUrl,
     status: user.status,
     emailVerifiedAt: user.emailVerifiedAt,
     twoFactorEnabled: user.twoFactorEnabled,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
+    organization: toSafeOrganization(organization),
+    role: toSafeRole(role),
   };
 }
 
@@ -50,9 +84,13 @@ export const getCurrentSession = cache(async function getCurrentSession() {
     return null;
   }
 
+  const safeUser = toSafeUser(row.user, row.organization, row.role);
+
   return {
     session: row.session,
-    user: toSafeUser(row.user),
+    user: safeUser,
+    organization: safeUser.organization,
+    role: safeUser.role,
     settings: row.settings || {
       theme: "system",
       language: "en",
@@ -77,6 +115,30 @@ export async function requireAuth() {
     throw new ForbiddenError("Please verify your email address to continue.");
   }
 
+  return current;
+}
+
+export async function requireStaff() {
+  const current = await requireAuth();
+  if (current.user.userType !== "staff" || !current.user.organizationId) {
+    throw new ForbiddenError("Staff workspace access required.");
+  }
+  return current;
+}
+
+export async function requireClient() {
+  const current = await requireAuth();
+  if (current.user.userType !== "client" || !current.user.organizationId) {
+    throw new ForbiddenError("Client portal access required.");
+  }
+  return current;
+}
+
+export async function requirePermission(permission) {
+  const current = await requireStaff();
+  if (!hasPermission(current.user, permission)) {
+    throw new ForbiddenError("You do not have permission to perform this action.");
+  }
   return current;
 }
 
